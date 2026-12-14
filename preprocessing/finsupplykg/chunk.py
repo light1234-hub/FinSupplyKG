@@ -1,4 +1,7 @@
-"""Sentence segmentation (pySBD) and overlapping chunk construction."""
+"""Sentence segmentation (pySBD) and overlapping chunk construction.
+We implemented sentence-aware chunking using PySBD and an overlapping sliding window. Each chunk targets 800 words with seven sentences of overlap to preserve contextual relationships. We also attach deterministic
+identifiers and source metadata to make the chunks traceable
+"""
 from __future__ import annotations
 
 import hashlib

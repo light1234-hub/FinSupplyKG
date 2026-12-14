@@ -1,6 +1,11 @@
-"""Extract structured financial facts from SEC XBRL data."""
+"""Extract structured financial facts from SEC XBRL data.
+The XBRL module extracts seven canonical financial metrics using standardized statements and layered fallback mechanisms. We validate the financial concept, reporting period, context and unit to
+ensure the selected value represents the intended metric
+"""
 
 from __future__ import annotations
+
+import logging
 
 import requests
 
@@ -11,6 +16,12 @@ from .fetch import FilingRecord
 from datetime import date
 
 import math
+
+import pandas as pd
+
+from .financial_derivation import derive_operating_income
+
+log = logging.getLogger(__name__)
 
 FINANCIAL_METRICS = (
     "revenue",
@@ -24,8 +35,8 @@ FINANCIAL_METRICS = (
 
 METRIC_TAGS = {
     "revenue": [
-        "RevenueFromContractWithCustomerExcludingAssessedTax",
         "Revenues",
+        "RevenueFromContractWithCustomerExcludingAssessedTax",
         "SalesRevenueNet",
     ],
 
@@ -99,82 +110,45 @@ FILING_FALLBACK_CONCEPTS = {
     ),
 }
 
+def _matches_duration(start, end, form: str) -> bool:
+    """Recognize ordinary fiscal quarters and years, including 53-week years."""
+    try:
+        days = (date.fromisoformat(str(end)) - date.fromisoformat(str(start))).days
+    except ValueError:
+        return False
+    if form == "10-Q":
+        return 80 <= days <= 100
+    return form in {"10-K", "20-F"} and 350 <= days <= 380
+
+
+def _select_duration_fact(candidates, rec, form):
+    for fact in candidates:
+        if fact.get("end") == rec.period_of_report and _matches_duration(
+                fact.get("start"), fact["end"], form
+        ):
+            return fact
+    return None
+
+
 def select_quarter_fact(
-    candidates: list[dict],
-    rec: FilingRecord
+        candidates: list[dict],
+        rec: FilingRecord
 ) -> dict | None:
     """Select the standalone current-quarter XBRL fact."""
+    return _select_duration_fact(candidates, rec, "10-Q")
 
-    target_end = str(rec.period_of_report)
-
-    current_period = []
-
-    for candidate in candidates:
-        start = candidate.get("start")
-        end = candidate.get("end")
-
-        if not start or not end:
-            continue
-
-        if str(end) != target_end:
-            continue
-
-        start_date = date.fromisoformat(start)
-        end_date = date.fromisoformat(end)
-
-        duration_days = (end_date - start_date).days
-
-        current_period.append(
-            (duration_days, candidate)
-        )
-
-    if not current_period:
-        return None
-
-    return min(
-        current_period,
-        key=lambda item: item[0]
-    )[1]
 
 def select_annual_fact(
-    candidates: list[dict],
-    rec: FilingRecord
+        candidates: list[dict],
+        rec: FilingRecord
 ) -> dict | None:
     """Select the current annual duration fact."""
+    return _select_duration_fact(candidates, rec, "10-K")
 
-    target_end = str(rec.period_of_report)
 
-    current_period = []
-
-    for candidate in candidates:
-        start = candidate.get("start")
-        end = candidate.get("end")
-
-        if not start or not end:
-            continue
-
-        if str(end) != target_end:
-            continue
-
-        start_date = date.fromisoformat(start)
-        end_date = date.fromisoformat(end)
-
-        duration_days = (end_date - start_date).days
-
-        current_period.append(
-            (duration_days, candidate)
-        )
-
-    if not current_period:
-        return None
-
-    return max(
-        current_period,
-        key=lambda item: item[0]
-    )[1]
 def select_instant_fact(
-    candidates: list[dict],
-    rec: FilingRecord
+        candidates: list[dict],
+        rec: FilingRecord
 ) -> dict | None:
     """Select an instant XBRL fact for the filing period end date."""
 
@@ -190,8 +164,8 @@ def select_instant_fact(
     return current_period[0]
 
 def get_company_facts(
-    ticker: str,
-    sec_identity: str
+        ticker: str,
+        sec_identity: str
 ) -> dict:
     """Download CompanyFacts XBRL data for a company."""
 
@@ -219,8 +193,8 @@ def get_company_facts(
     return response.json()
 
 def taxonomy_for_filing(
-    rec: FilingRecord,
-    company_facts: dict
+        rec: FilingRecord,
+        company_facts: dict
 ) -> str:
     """Choose the XBRL taxonomy used by the filing."""
 
@@ -241,9 +215,9 @@ def taxonomy_for_filing(
     )
 
 def find_concept(
-    company_facts: dict,
-    possible_tags: list[str],
-    taxonomy: str = "us-gaap"
+        company_facts: dict,
+        possible_tags: list[str],
+        taxonomy: str = "us-gaap"
 ) -> tuple[str | None, dict | None]:
     """Return the first matching XBRL concept."""
 
@@ -259,16 +233,16 @@ def find_concept(
     return None, None
 
 def facts_for_accession(
-    concept: dict,
-    accession: str
+        concept: dict,
+        accession: str
 ) -> list[dict]:
     """Return observations reported in a specific SEC filing."""
 
     matches = []
 
     for unit, observations in concept.get(
-        "units",
-        {}
+            "units",
+            {}
     ).items():
 
         for observation in observations:
@@ -282,8 +256,8 @@ def facts_for_accession(
 
     return matches
 def inspect_filing_xbrl(
-    rec: FilingRecord,
-    sec_identity: str
+        rec: FilingRecord,
+        sec_identity: str
 ) -> None:
     """Print taxonomies and XBRL concepts used by a filing."""
 
@@ -325,9 +299,9 @@ def inspect_filing_xbrl(
     print("\nTotal concepts found:", found)
 
 def extract_metric_candidates(
-    rec: FilingRecord,
-    sec_identity: str,
-    tags: list[str]
+        rec: FilingRecord,
+        sec_identity: str,
+        tags: list[str]
 ) -> list[dict]:
     """Extract XBRL observations for a metric from a specific filing."""
 
@@ -383,134 +357,114 @@ def format_fact(fact: dict | None) -> dict | None:
     }
 
 def select_statement_period_column(
-    df,
-    rec: FilingRecord
+        df,
+        rec: FilingRecord,
+        period_type: str = "duration",
 ) -> str | None:
+    """Select the dated EdgarTools column matching the metric's time span."""
+    end = str(rec.period_of_report)
+    if period_type == "instant":
+        return end if end in df.columns else None
 
-    target_date = str(rec.period_of_report)
-
-    candidates = [
-        column
-        for column in df.columns
-        if str(column).startswith(target_date)
-    ]
-
-    if not candidates:
-        return None
-
+    # EdgarTools labels ordinary duration columns Q1–Q4, YTD or FY.
     if rec.form == "10-Q":
+        for quarter in range(1, 5):
+            column = f"{end} (Q{quarter})"
+            if column in df.columns:
+                return column
+    if rec.form in {"10-K", "20-F"} and f"{end} (FY)" in df.columns:
+        return f"{end} (FY)"
+    return None
 
-        quarter_columns = [
-            column
-            for column in candidates
-            if "(Q" in str(column)
-            and "(YTD)" not in str(column)
-        ]
 
-        if quarter_columns:
-            return quarter_columns[0]
-
-    if rec.form in {"10-K", "20-F"}:
-
-        annual_columns = [
-            column
-            for column in candidates
-            if "(FY)" in str(column)
-        ]
-
-        if annual_columns:
-            return annual_columns[0]
-
-    return candidates[0]
 
 def get_standard_metric(
-    df,
-    rec: FilingRecord,
-    standard_concept: str,
-    raw_concepts: tuple[str, ...] = ()
+        df,
+        rec: FilingRecord,
+        standard_concept: str,
+        raw_concepts: tuple[str, ...] = (),
+        *,
+        period_type: str = "duration",
 ) -> dict | None:
-    """Extract a metric from a standardized financial statement."""
+    """Select a financial metric using explicit concept priorities."""
 
     period_column = select_statement_period_column(
-        df,
-        rec
+        df, rec, period_type
     )
 
     if period_column is None:
         return None
 
-    matches = df[
-        df["standard_concept"] == standard_concept
+    # Exclude breakdown rows
+    eligible = df[
+        df["is_breakdown"].ne(True).fillna(False)
     ]
 
-    matches = matches[
-        matches["is_breakdown"] != True
-    ]
+    # Remove taxonomy prefixes from concept names
+    local_names = eligible["concept"].map(
+        lambda c: _to_xbrl_concept(str(c)).split(":", 1)[-1]
+    )
 
-    if matches.empty and raw_concepts:
-
-        def local_concept_name(concept) -> str:
-            concept = str(concept)
-
-            if ":" in concept:
-                return concept.split(":", 1)[1]
-
-            if "_" in concept:
-                return concept.split("_", 1)[1]
-
-            return concept
-
-        local_names = df["concept"].apply(
-            local_concept_name
+    # Prioritise explicitly accepted raw concepts
+    if raw_concepts:
+        groups = (
+            eligible[local_names == concept]
+            for concept in raw_concepts
+        )
+    else:
+        groups = (
+            eligible[
+                eligible["standard_concept"] == standard_concept
+                ],
         )
 
-        matches = df[
-            local_names.isin(raw_concepts)
-        ]
+    for matches in groups:
 
-        matches = matches[
-            matches["is_breakdown"] != True
-        ]
+        candidates = []
 
-    if matches.empty:
-        return None
+        for _, row in matches.iterrows():
 
-    for _, row in matches.iterrows():
+            value = row.get(period_column)
 
-        value = row.get(period_column)
+            if pd.isna(value):
+                continue
 
-        if value is None:
+            value = _normalise_number(value)
+
+            if not isinstance(value, (int, float)):
+                continue
+
+            if not math.isfinite(value):
+                continue
+
+            standard = row.get("standard_concept")
+
+            candidates.append({
+                "value": value,
+                "concept": row.get("concept"),
+                "standard_concept": (
+                    None if pd.isna(standard) else standard
+                ),
+                "label": row.get("label"),
+                "period": period_column,
+            })
+
+        if not candidates:
             continue
 
-        try:
-            if value != value:
-                continue
-        except TypeError:
-            pass
+        first = candidates[0]
 
-        if hasattr(value, "item"):
-            value = value.item()
+        # Reject conflicting values for the same concept
+        if any(
+                not _same_value(c["value"], first["value"])
+                for c in candidates[1:]
+        ):
+            return None
 
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)
-
-        standard = row.get("standard_concept")
-
-        try:
-            if standard != standard:
-                standard = None
-        except TypeError:
-            pass
-
-        return {
-            "value": value,
-            "concept": row.get("concept"),
-            "standard_concept": standard,
-            "label": row.get("label"),
-            "period": period_column,
-        }
+        return first
 
     return None
+
 def _to_xbrl_concept(concept: str) -> str:
     """Convert statement concept names to XBRL namespace format."""
 
@@ -544,8 +498,8 @@ def _same_value(left, right) -> bool:
         return left == right
 
     if isinstance(left, (int, float)) and isinstance(
-        right,
-        (int, float)
+            right,
+            (int, float)
     ):
         return math.isclose(
             float(left),
@@ -557,11 +511,29 @@ def _same_value(left, right) -> bool:
     return left == right
 
 
+def _fact_rows_for_period(df, rec: FilingRecord, period_type: str):
+    date_column = "period_instant" if period_type == "instant" else "period_end"
+    if date_column not in df or "period_type" not in df:
+        return df.iloc[:0]
+
+    matches = df[
+        (df["period_type"] == period_type)
+        & (df[date_column].astype(str) == str(rec.period_of_report))
+        ]
+    if period_type == "instant" or matches.empty:
+        return matches
+    if "period_start" not in matches:
+        return matches.iloc[:0]
+    return matches[matches["period_start"].map(
+        lambda start: _matches_duration(start, rec.period_of_report, rec.form)
+    )]
+
+
 def add_fact_metadata(
-    xbrl,
-    rec: FilingRecord,
-    metric: dict | None,
-    period_type: str
+        xbrl,
+        rec: FilingRecord,
+        metric: dict | None,
+        period_type: str
 ) -> dict | None:
     """Add unit and currency from the underlying XBRL fact."""
 
@@ -582,54 +554,28 @@ def add_fact_metadata(
 
     result = dict(metric)
 
-    if df.empty:
-        result["unit"] = None
-        result["currency"] = None
-        return result
+    quarter_label = None
+    if period_type == "duration" and rec.form == "10-Q":
+        focus = xbrl.entity_info.get("fiscal_period")
+        if focus in {"Q1", "Q2", "Q3", "Q4"}:
+            quarter_label = f"{rec.period_of_report} ({focus})"
 
-    target_date = str(rec.period_of_report)
-
-    matches = df[
-        df["period_type"] == period_type
-    ]
-
-    if period_type == "duration":
-
-        matches = matches[
-            matches["period_end"].astype(str)
-            == target_date
-        ]
-
-    elif period_type == "instant":
-
-        matches = matches[
-            matches["period_instant"].astype(str)
-            == target_date
-        ]
-
-    selected = None
-
+    matches = _fact_rows_for_period(df, rec, period_type)
     for _, row in matches.iterrows():
+        if _same_value(row.get("numeric_value"), metric["value"]):
+            result["unit"] = row.get("unit_ref")
+            result["currency"] = row.get("currency")
+            if quarter_label:
+                # Statement display labels can follow calendar quarters for a fiscal issuer.
+                result["period"] = quarter_label
+            return result
 
-        if _same_value(
-            row.get("numeric_value"),
-            metric["value"]
-        ):
-            selected = row
-            break
-
-    if selected is None:
-        result["unit"] = None
-        result["currency"] = None
-        return result
-
-    result["unit"] = selected.get("unit_ref")
-    result["currency"] = selected.get("currency")
-
-    return result
+    # Reject values that cannot be verified against
+    # an appropriate underlying XBRL fact.
+    return None
 def extract_standardized_financial_record(
-    rec: FilingRecord,
-    filing
+        rec: FilingRecord,
+        filing
 ) -> dict:
     """Extract normalized metrics from standardized XBRL statements."""
 
@@ -699,6 +645,7 @@ def extract_standardized_financial_record(
         balance_df,
         rec,
         "CashAndCashEquivalents",
+        period_type="instant",
         raw_concepts=(
             "CashAndCashEquivalentsAtCarryingValue",
             "CashAndCashEquivalents",
@@ -710,6 +657,7 @@ def extract_standardized_financial_record(
         balance_df,
         rec,
         "Assets",
+        period_type="instant",
         raw_concepts=(
             "Assets",
         )
@@ -719,6 +667,7 @@ def extract_standardized_financial_record(
         balance_df,
         rec,
         "Inventories",
+        period_type="instant",
         raw_concepts=(
             "InventoryNet",
             "Inventories",
@@ -806,7 +755,7 @@ INSTANT_METRICS = {
 
 
 def _currency_from_unit(
-    unit: str | None
+        unit: str | None
 ) -> str | None:
 
     if not unit:
@@ -821,9 +770,9 @@ def _currency_from_unit(
     return None
 
 def fallback_companyfacts_metric(
-    rec: FilingRecord,
-    sec_identity: str,
-    metric: str
+        rec: FilingRecord,
+        sec_identity: str,
+        metric: str
 ) -> dict | None:
     """Recover one missing metric using SEC CompanyFacts."""
 
@@ -886,7 +835,7 @@ def fallback_companyfacts_metric(
     }
 
 def get_record_currency(
-    record: dict
+        record: dict
 ) -> str | None:
     """Infer the reporting currency from existing metrics."""
 
@@ -919,10 +868,10 @@ def get_record_currency(
 
 
 def fallback_filing_metric(
-    record: dict,
-    rec: FilingRecord,
-    filing,
-    metric: str
+        record: dict,
+        rec: FilingRecord,
+        filing,
+        metric: str
 ) -> dict | None:
     """Recover one missing metric directly from filing-level XBRL."""
 
@@ -969,25 +918,7 @@ def fallback_filing_metric(
         if df.empty:
             continue
 
-        if period_type == "duration":
-
-            matches = df[
-                (df["period_type"] == "duration")
-                & (
-                    df["period_end"].astype(str)
-                    == target_date
-                )
-            ]
-
-        else:
-
-            matches = df[
-                (df["period_type"] == "instant")
-                & (
-                    df["period_instant"].astype(str)
-                    == target_date
-                )
-            ]
+        matches = _fact_rows_for_period(df, rec, period_type)
 
         if matches.empty:
             continue
@@ -997,7 +928,7 @@ def fallback_filing_metric(
             currency_matches = matches[
                 matches["currency"]
                 == preferred_currency
-            ]
+                ]
 
             if currency_matches.empty:
                 continue
@@ -1016,26 +947,14 @@ def fallback_filing_metric(
                 continue
 
         if (
-            period_type == "duration"
-            and "fiscal_period" in matches.columns
-        ):
-
-            annual = matches[
-                matches["fiscal_period"] == "FY"
-            ]
-
-            if not annual.empty:
-                matches = annual
-
-        if (
-            period_type == "duration"
-            and "statement_type" in matches.columns
+                period_type == "duration"
+                and "statement_type" in matches.columns
         ):
 
             statement_matches = matches[
                 matches["statement_type"]
                 == "IncomeStatement"
-            ]
+                ]
 
             if not statement_matches.empty:
                 matches = statement_matches
@@ -1050,8 +969,8 @@ def fallback_filing_metric(
             value = value.item()
 
         if (
-            isinstance(value, float)
-            and value.is_integer()
+                isinstance(value, float)
+                and value.is_integer()
         ):
             value = int(value)
 
@@ -1068,11 +987,11 @@ def fallback_filing_metric(
     return None
 
 def apply_financial_fallbacks(
-    record: dict,
-    rec: FilingRecord,
-    filing,
-    sec_identity: str | None,
-    missing: list[str]
+        record: dict,
+        rec: FilingRecord,
+        filing,
+        sec_identity: str | None,
+        missing: list[str]
 ) -> dict:
     """Attempt to recover metrics missed by standardized statements."""
 
@@ -1080,40 +999,28 @@ def apply_financial_fallbacks(
 
         fallback = None
 
-        try:
+        if rec.form in {"10-K", "10-Q"} and sec_identity:
+            try:
+                fallback = fallback_companyfacts_metric(rec, sec_identity, metric)
+            except Exception as exc:
+                log.warning("%s %s CompanyFacts %s: %s", rec.ticker, rec.accession, metric, exc)
 
-            if (
-                rec.form in {"10-K", "10-Q"}
-                and sec_identity
-            ):
+        if fallback is None:
+            try:
+                fallback = fallback_filing_metric(record, rec, filing, metric)
+            except Exception as exc:
+                log.warning("%s %s filing XBRL %s: %s", rec.ticker, rec.accession, metric, exc)
 
-                fallback = fallback_companyfacts_metric(
-                    rec,
-                    sec_identity,
-                    metric
-                )
-
-            if fallback is None:
-
-                fallback = fallback_filing_metric(
-                    record,
-                    rec,
-                    filing,
-                    metric
-                )
-
-            if fallback is not None:
-                record[metric] = fallback
-
-        except Exception:
-            continue
+        if fallback is not None:
+            record[metric] = fallback
 
     return record
 
+
 def extract_financial_record(
-    rec: FilingRecord,
-    filing,
-    sec_identity: str | None = None
+        rec: FilingRecord,
+        filing,
+        sec_identity: str | None = None
 ) -> dict:
 
     record = extract_standardized_financial_record(
@@ -1136,6 +1043,22 @@ def extract_financial_record(
             missing
         )
 
+    # NEW: Financial derivation fallback.
+    if record.get("operating_income") is None:
+
+        derived = derive_operating_income(rec)
+
+        if derived is not None:
+
+            record["operating_income"] = derived
+
+            log.info(
+                "%s %s: derived operating income: %s",
+                rec.ticker,
+                rec.form,
+                derived["value"]
+            )
+
     missing = [
         metric
         for metric in FINANCIAL_METRICS
@@ -1143,10 +1066,12 @@ def extract_financial_record(
     ]
 
     record["missing_metrics"] = missing
+
     record["missing_reasons"] = {
         metric: "not_found_after_fallbacks"
         for metric in missing
     }
+
     record["status"] = (
         "complete"
         if not missing

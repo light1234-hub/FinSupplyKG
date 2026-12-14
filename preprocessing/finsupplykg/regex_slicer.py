@@ -5,6 +5,9 @@ spaces in headings like ``ITEM 4.`` into plain spaces). A section heading usua
 appears twice: once in the table of contents and once in the body. Every heading
 occurrence is tried as a start, and the longest resulting span is kept, which
 selects the body copy over the TOC stub.
+
+The regex slicer identifies candidate section headings and subsequent boundaries. A major challenge was distinguishing table-of-contents entries from actual narrative sections. We addressed this using candidate matching and
+length-based validation rather than simply accepting the first occurrenc
 """
 from __future__ import annotations
 

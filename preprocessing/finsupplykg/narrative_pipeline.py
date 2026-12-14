@@ -1,5 +1,8 @@
 from __future__ import annotations
-
+"""
+This module orchestrates narrative extraction and persists the results into a consistent JSON schema. It also preserves source identifiers and 
+extraction methods for traceability and debugging
+"""
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -9,16 +12,16 @@ from .parse import extract_sections
 
 
 def save_narrative_sections(
-    rec,
-    sections,
-    output_dir: Path,
+        rec,
+        sections,
+        output_dir: Path,
 ) -> Path:
     """Save extracted narrative sections for one filing."""
 
     company_dir = (
-        output_dir
-        / rec.ticker
-        / rec.form
+            output_dir
+            / rec.ticker
+            / rec.form
     )
 
     company_dir.mkdir(
@@ -27,8 +30,8 @@ def save_narrative_sections(
     )
 
     path = (
-        company_dir
-        / f"{rec.accession}.json"
+            company_dir
+            / f"{rec.accession}.json"
     )
 
     payload = {
@@ -56,15 +59,17 @@ def save_narrative_sections(
 
 
 def run_narrative_pipeline(
-    filings: list[tuple[object, object]],
-    cfg: PipelineConfig,
+        filings: list[tuple[object, object]],
+        cfg: PipelineConfig,
+        *,
+        written: dict[tuple[str, str, str], Path] | None = None,
 ) -> dict:
     """Extract narrative sections from fetched SEC filings."""
 
     output_dir = (
-        DATA_DIR
-        / "processed"
-        / "narratives"
+            DATA_DIR
+            / "processed"
+            / "narratives"
     )
 
     total = 0
@@ -102,6 +107,9 @@ def run_narrative_pipeline(
                 output_dir,
             )
 
+            if written is not None:
+                written[(rec.ticker, rec.form, rec.accession)] = path
+
             complete += 1
             total_sections += len(sections)
 
@@ -136,7 +144,7 @@ def run_narrative_pipeline(
     print("NARRATIVE EXTRACTION COMPLETE")
     print("=" * 60)
     print(f"Total filings: {total}")
-    print(f"Complete: {complete}")
+    print(f"Filings with at least one section: {complete}")
     print(f"Empty: {empty}")
     print(f"Failed: {failed}")
     print(f"Sections extracted: {total_sections}")

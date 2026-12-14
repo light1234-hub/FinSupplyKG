@@ -2,6 +2,11 @@
 
 10-K: datamule (AST, iXBRL-aware) -> edgartools property accessors -> regex slicer
 20-F: regex slicer -> edgartools property accessors
+
+
+he parse module implements form-specific extraction strategies.
+Because SEC filings have heterogeneous layouts,
+we use multiple parsers rather than relying on one
 """
 from __future__ import annotations
 
@@ -31,7 +36,11 @@ class Section:
 
 
 def _datamule_sections(rec: FilingRecord) -> Document | None:
-    html = Path(rec.html_path).read_bytes()
+    try:
+        html = Path(rec.html_path).read_bytes()
+    except FileNotFoundError:
+        log.warning("%s %s: missing cached HTML at %s", rec.ticker, rec.form, rec.html_path)
+        return None
     if not html:
         return None
     filename = rec.primary_document if rec.primary_document.endswith((".htm", ".html")) else "primary.htm"
@@ -46,8 +55,8 @@ def _datamule_sections(rec: FilingRecord) -> Document | None:
 
 
 def _from_datamule(
-    doc: Document | None,
-    spec: SectionSpec
+        doc: Document | None,
+        spec: SectionSpec
 ) -> str:
 
     if doc is None or not spec.datamule_title:
@@ -75,16 +84,16 @@ def _is_bad_edgar_section(text: str) -> bool:
         return True
 
     if (
-        "item number" in cleaned[:1000]
-        and "signatures" in cleaned[-2500:]
+            "item number" in cleaned[:1000]
+            and "signatures" in cleaned[-2500:]
     ):
         return True
 
     return False
 
 def _from_edgartools(
-    obj,
-    spec: SectionSpec,
+        obj,
+        spec: SectionSpec,
 ) -> str:
 
     if obj is None:
@@ -116,10 +125,10 @@ def _from_edgartools(
         text = value or ""
 
         if (
-            text
-            and _is_bad_edgar_section(
                 text
-            )
+                and _is_bad_edgar_section(
+            text
+        )
         ):
             log.info(
                 "edgartools extraction for %s "
@@ -140,9 +149,9 @@ def _from_edgartools(
 
     return ""
 def _extract_ex99_sections(
-    rec: FilingRecord,
-    filing,
-    cfg: PipelineConfig,
+        rec: FilingRecord,
+        filing,
+        cfg: PipelineConfig,
 ) -> list[Section]:
 
     sections = []
@@ -161,12 +170,12 @@ def _extract_ex99_sections(
     for exhibit in exhibits:
 
         document_type = (
-            getattr(
-                exhibit,
-                "document_type",
-                "",
-            )
-            or ""
+                getattr(
+                    exhibit,
+                    "document_type",
+                    "",
+                )
+                or ""
         )
 
         if not document_type.startswith("EX-99"):
@@ -218,11 +227,11 @@ def _extract_ex99_sections(
             continue
 
         section_name = (
-            "exhibit_"
-            + document_type
-            .replace("EX-", "")
-            .replace(".", "_")
-            .lower()
+                "exhibit_"
+                + document_type
+                .replace("EX-", "")
+                .replace(".", "_")
+                .lower()
         )
 
         sections.append(
@@ -248,9 +257,9 @@ def _extract_ex99_sections(
     return sections
 
 def minimum_section_chars(
-    form: str,
-    section_key: str,
-    cfg: PipelineConfig,
+        form: str,
+        section_key: str,
+        cfg: PipelineConfig,
 ) -> int:
 
     if form == "8-K":
@@ -265,16 +274,16 @@ def minimum_section_chars(
     return cfg.min_section_chars
 
 def extract_sections(
-    rec: FilingRecord,
-    filing,
-    cfg: PipelineConfig
+        rec: FilingRecord,
+        filing,
+        cfg: PipelineConfig
 ) -> list[Section]:
 
-    full_text = normalize_text(
-        Path(rec.text_path).read_text(
-            encoding="utf-8"
-        )
-    )
+    try:
+        full_text = normalize_text(Path(rec.text_path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        log.warning("%s %s: missing cached text at %s", rec.ticker, rec.form, rec.text_path)
+        full_text = ""
 
     # 6-K filings do not follow the fixed Item structure used
     # by 10-K, 10-Q, 8-K and 20-F filings.
@@ -369,9 +378,9 @@ def extract_sections(
     sections = []
     for spec in specs:
         min_chars = minimum_section_chars(
-                rec.form,
-                spec.key,
-                cfg,
+            rec.form,
+            spec.key,
+            cfg,
         )
         for method in order:
             text = normalize_text(

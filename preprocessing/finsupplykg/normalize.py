@@ -1,4 +1,7 @@
-"""Unicode / whitespace normalization for SEC filing text."""
+"""Unicode / whitespace normalization for SEC filing text.
+We use conservative normalization to remove formatting noise while preserving the original semantic meaning. Aggressive
+preprocessing could remove information such as negation, company names or relationships that are essential for downstream knowledge graph construction
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,8 @@
-"""Corpus and preprocessing configuration for FinSupplyKG."""
+"""Corpus and preprocessing configuration for FinSupplyKG.
+configuration module centralizes the pipeline's parameters and extraction requirements.
+This reduces hardcoding and allows the system to scale to additional companies
+without significant implementation changes
+"""
 from __future__ import annotations
 
 import os
@@ -11,7 +15,7 @@ load_dotenv()
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.getenv("FSKG_DATA_DIR", ROOT / "data"))
-
+#Tells us what are we looking for, before we can aquire te data
 # Companies currently included in the project.
 # US issuers use 10-K, 10-Q and 8-K.
 # Foreign private issuers use 20-F and 6-K.

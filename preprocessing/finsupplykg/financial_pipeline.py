@@ -1,3 +1,9 @@
+"""
+The financial pipeline coordinates the extraction of eligible filings and serializes the standardized financial records into JSON. It distinguishes complete and partial records, ensuring missing data is explicitly
+represented rather than replaced with misleading values
+
+"""
+
 from __future__ import annotations
 
 import json
@@ -15,8 +21,8 @@ STRUCTURED_FORMS = {
 
 
 def save_financial_record(
-    record: dict,
-    output_dir: Path,
+        record: dict,
+        output_dir: Path,
 ) -> Path:
     """Save one normalized financial record as JSON."""
 
@@ -25,9 +31,9 @@ def save_financial_record(
     accession = record["accession"]
 
     company_dir = (
-        output_dir
-        / ticker
-        / form
+            output_dir
+            / ticker
+            / form
     )
 
     company_dir.mkdir(
@@ -36,8 +42,8 @@ def save_financial_record(
     )
 
     path = (
-        company_dir
-        / f"{accession}.json"
+            company_dir
+            / f"{accession}.json"
     )
 
     path.write_text(
@@ -54,15 +60,17 @@ def save_financial_record(
 
 
 def run_financial_pipeline(
-    filings: list[tuple[object, object]],
-    cfg: PipelineConfig,
+        filings: list[tuple[object, object]],
+        cfg: PipelineConfig,
+        *,
+        written: dict[tuple[str, str, str], Path] | None = None,
 ) -> dict:
     """Extract structured financial data from fetched SEC filings."""
 
     output_dir = (
-        DATA_DIR
-        / "processed"
-        / "financials"
+            DATA_DIR
+            / "processed"
+            / "financials"
     )
 
     total = 0
@@ -88,6 +96,9 @@ def run_financial_pipeline(
                 record,
                 output_dir,
             )
+
+            if written is not None:
+                written[(rec.ticker, rec.form, rec.accession)] = path
 
             if record["status"] == "complete":
 

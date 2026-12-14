@@ -1,4 +1,7 @@
-"""Locate and cache SEC filings from EDGAR."""
+"""Locate and cache SEC filings from EDGAR.
+The fetch module is responsible for data acquisition. It uses EdgarTools to retrieve regulatory filings,
+preserve their metadata and cache raw documents locally
+"""
 from __future__ import annotations
 
 import json
